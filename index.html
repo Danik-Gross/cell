@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>SWARM_v19.3 // SIMPLICITY_MODULE</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/p5.js/1.4.0/p5.js"></script>
+    <style>
+        body { margin: 0; overflow: hidden; background: #000; }
+        .controls {
+            position: absolute; top: 70px; left: 50%; transform: translateX(-50%);
+            display: flex; gap: 15px; z-index: 10;
+        }
+        button {
+            padding: 8px 20px; border: 1px solid rgba(255,255,255,0.3);
+            background: rgba(0,0,0,0.6); color: #fff; font-family: 'Courier New';
+            cursor: pointer; transition: 0.3s; border-radius: 4px;
+        }
+        button:hover { background: rgba(255,255,255,0.2); border-color: #fff; }
+    </style>
+</head>
+<body>
+    <div class="controls">
+        <button onclick="applySMP('ZEN')">ZEN</button>
+        <button onclick="applySMP('FLOW')">FLOW</button>
+        <button onclick="applySMP('STORM')">STORM</button>
+    </div>
+<script>
+let prts = [];
+let spiceNames = ["BIO", "CYBER", "GYDRA", "NEYRO", "GLAZ"];
+let spiceIndex = 0;
+let palettes = [];
+let maxPopulation = 45; 
+let currentSMP = "MANUAL";
+
+let CO = { INI: 1.0, BIT: 0.5, VIT: 0.5, ZIP: 0.5, PSI: 0.5, TIT: 0.5, SIS: 0.5 };
+
+function setup() {
+  createCanvas(windowWidth, windowHeight);
+  definePalettes();
+  resetWorld(); 
+}
+
+function applySMP(mode) {
+    currentSMP = mode;
+    if (mode === 'ZEN') {
+        CO.BIT = 0.1; CO.VIT = 0.9; CO.ZIP = 0.3;
+        CO.PSI = 0.4; CO.TIT = 0.1; CO.SIS = 0.8;
+    } else if (mode === 'STORM') {
+        CO.BIT = 0.9; CO.VIT = 0.4; CO.ZIP = 0.1;
+        CO.PSI = 0.9; CO.TIT = 0.9; CO.SIS = 0.2;
+    } else if (mode === 'FLOW') {
+        CO.BIT = 0.5; CO.VIT = 0.6; CO.ZIP = 0.2;
+        CO.PSI = 0.7; CO.TIT = 0.5; CO.SIS = 0.5;
+    }
+}
+
+function draw() {
+  background(0, map(CO.ZIP, 0, 1, 120, 35)); 
+  updateTrinGliders();
+  prts.forEach(p => p.connections = 0);
+  drawPautina();
+
+  if (prts.length < maxPopulation && random(1) < 0.04) {
+    prts.push(new Part(random(width), random(height), 6 * CO.INI));
+  }
+
+  for (let i = prts.length - 1; i >= 0; i--) {
+    let p = prts[i];
+    p.update();
+    p.drw();
+    for (let j = i + 1; j < prts.length; j++) p.interact(prts[j]);
+    if (p.dead) prts.splice(i, 1);
+  }
+  drawGliderUI();
+}
+
+function updateTrinGliders() {
+  if (currentSMP !== "MANUAL") {
+      // В режиме SMP параметры стремятся к заданным пресетам, но слегка "дышат"
+      let t = frameCount * 0.01;
+      CO.BIT = lerp(CO.BIT, CO.BIT + sin(t)*0.02, 0.05);
+      CO.VIT = lerp(CO.VIT, CO.VIT + cos(t)*0.01, 0.05);
+  } else {
+      let t = frameCount * 0.01;
+      CO.BIT = map(sin(t * CO.VIT), -1, 1, 0.1, 0.9) * (1.1 - CO.ZIP);
+      CO.VIT = lerp(CO.VIT, map(CO.BIT, 0, 1, 0.2, 0.8) + (CO.ZIP * 0.1), 0.02);
+      CO.ZIP = map(cos(t * 0.5), -1, 1, 0.05, 0.5) * (CO.BIT + CO.VIT) * 0.5;
+      CO.PSI = map(sin(t * 0.7 * CO.TIT), -1, 1, 0.3, 1.2) * (1.2 - CO.SIS);
+      CO.TIT = map(cos(t * CO.PSI), -1, 1, 0.2, 1.0) * CO.SIS;
+      CO.SIS = lerp(CO.SIS, (CO.PSI + CO.TIT) * 0.5, 0.03);
+  }
+}
+
+function drawPautina() {
+  strokeWeight(0.5);
+  for (let i = 0; i < prts.length; i++) {
+    for (let j = i + 1; j < prts.length; j++) {
+      let d = dist(prts[i].x, prts[i].y, prts[j].x, prts[j].y);
+      let maxDist = 180 * CO.PSI;
+      if (d < maxDist) {
+        prts[i].connections++; prts[j].connections++;
+        let alpha = map(d, 0, maxDist, 200 * CO.SIS, 0);
+        let col = palettes[spiceIndex][0];
+        stroke(red(col), green(col), blue(col), alpha);
+        line(prts[i].x, prts[i].y, prts[j].x, prts[j].y);
+      }
+    }
+  }
+}
+
+class Part {
+  constructor(x, y, ra) {
+    this.x = x; this.y = y; this.ra = ra; this.initialRa = ra;
+    this.maxRa = ra * random(3, 5); this.baseGrowth = random(0.005, 0.015) * CO.VIT;
+    this.connections = 0; this.vel = p5.Vector.random2D().mult(random(1, 2.5));
+    this.angle = random(TWO_PI); this.phase = random(TWO_PI); this.dead = false;
+  }
+  update() {
+    let networkBonus = 1 + (this.connections * 0.4);
+    this.ra += this.baseGrowth * networkBonus;
+    if (this.ra >= this.maxRa) this.dead = true;
+    this.angle += 0.03 * CO.TIT;
+    let drift = createVector(sin(this.angle), cos(this.angle * 0.7)).mult(CO.BIT * 1.5);
+    let toCenter = p5.Vector.sub(createVector(width/2, height/2), createVector(this.x, this.y)).normalize();
+    this.vel.add(toCenter.mult(0.04 * CO.SIS));
+    this.x += this.vel.x + drift.x; this.y += this.vel.y + drift.y;
+    this.vel.mult(map(CO.ZIP, 0, 1, 0.99, 0.97));
+    if (this.x < 0 || this.x > width) this.vel.x *= -1;
+    if (this.y < 0 || this.y > height) this.vel.y *= -1;
+  }
+  drw() {
+    let c1 = palettes[spiceIndex][0];
+    let maturity = map(this.ra, this.initialRa, this.maxRa, 0, 1);
+    let r = (red(c1) + maturity * 150) % 255;
+    let g = (green(c1) - maturity * 100);
+    let b = (blue(c1) + this.connections * 20) % 255;
+    let pulse = sin(frameCount * 0.15 + this.phase) * (this.connections * 0.8 * CO.VIT);
+    noStroke(); fill(r, g, b, map(maturity, 0, 1, 230, 80));
+    ellipse(this.x, this.y, this.ra + pulse);
+    if (this.connections > 0) {
+      fill(255, 255, 255, map(this.connections, 0, 10, 50, 200));
+      ellipse(this.x, this.y, this.ra * 0.2);
+    }
+  }
+  interact(other) {
+    let d = dist(this.x, this.y, other.x, other.y);
+    let minDist = (this.ra + other.ra) * 0.7;
+    if (d < minDist) {
+      let angle = atan2(other.y - this.y, other.x - this.x);
+      let push = (minDist - d) * 0.06 * CO.BIT;
+      this.vel.sub(cos(angle)*push, sin(angle)*push);
+    }
+  }
+}
+
+function mousePressed() { if(mouseY > 120) resetWorld(); }
+
+function resetWorld() {
+  currentSMP = "MANUAL"; // Клик сбрасывает в свободную модуляцию
+  spiceIndex = (spiceIndex + 1) % spiceNames.length;
+  CO.INI = random(0.7, 1.3);
+  prts = [];
+  for (let i = 0; i < 12; i++) prts.push(new Part(random(width), random(height), random(6, 12) * CO.INI));
+}
+
+function definePalettes() {
+  palettes = [[color(0, 255, 180)], [color(0, 180, 255)], [color(255, 120, 0)], [color(200, 80, 255)], [color(240, 240, 100)]];
+}
+
+function drawGliderUI() {
+  fill(255, 180); textSize(10); textFont('Courier New'); textAlign(LEFT);
+  text(`[SWARM_v19.3_SMP_MODULE]`, 25, 35);
+  text(`SMP_STATUS: ${currentSMP}`, 25, 50);
+  
+  push();
+  let modeName = spiceNames[spiceIndex];
+  let modeCol = palettes[spiceIndex][0];
+  textAlign(CENTER); textSize(18);
+  fill(red(modeCol), green(modeCol), blue(col=modeCol), 160 + sin(frameCount * 0.1) * 40);
+  text(`<< MODE: ${modeName} >>`, width / 2, 35);
+  pop();
+
+  drawBar(25, 70, "BIT", CO.BIT, color(255, 80, 80));
+  drawBar(25, 85, "VIT", CO.VIT, color(80, 255, 80));
+  drawBar(25, 100, "ZIP", CO.ZIP, color(80, 80, 255));
+  drawBar(width - 120, 70, "PSI", CO.PSI, color(240, 240, 80));
+  drawBar(width - 120, 85, "TIT", CO.TIT, color(80, 240, 240));
+  drawBar(width - 120, 100, "SIS", CO.SIS, color(240, 80, 240));
+}
+
+function drawBar(x, y, label, val, col) {
+  fill(255, 120); text(label, x, y);
+  noStroke(); fill(col); rect(x + 30, y - 7, val * 50, 4);
+}
+
+function windowResized() { resizeCanvas(windowWidth, windowHeight); }
+</script>
+</body>
+</html>
